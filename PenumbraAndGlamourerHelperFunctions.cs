@@ -435,7 +435,7 @@ namespace PenumbraAndGlamourerHelpers
             }
         }
 
-        private static void CollectAdvancedOverlaysFromMod(string modRoot, string modName,
+        private static void CollectAdvancedOverlaysFromMod(string modRoot, string modDirectory, string modName,
             Dictionary<string, List<string>> modSettings, string collectionIdString, DragAndDropTexturing.Plugin plugin)
         {
             if (AdvancedOverlayParser.IsProteusPluginInstalled())
@@ -453,13 +453,31 @@ namespace PenumbraAndGlamourerHelpers
             if (advancedMod == null)
                 return;
 
+            if (advancedMod.Presets != null && advancedMod.Presets.Count > 0)
+            {
+                AdvancedOverlayParser.ModPresets[modDirectory] = new AdvancedOverlayParser.ModPresetEntry
+                {
+                    ModDirectory = modDirectory,
+                    ModName = modName,
+                    Presets = advancedMod.Presets,
+                    Metadata = advancedMod,
+                    SidecarRoot = Path.GetDirectoryName(metadataPath),
+                };
+                plugin?.PluginLog?.Information(
+                    $"[Drag And Drop Debug] Mod '{modName}' ships {advancedMod.Presets.Count} preset(s).");
+            }
+
             string sidecarRoot = Path.GetDirectoryName(metadataPath);
             var coverageMaskPaths = ResolveProteusCoverageMaskPaths(modRoot, sidecarRoot, modSettings);
 
-            if (advancedMod.Overlays != null)
+            bool hasUnconditional = advancedMod.Overlays != null && advancedMod.Overlays.Count > 0;
+            if (hasUnconditional)
             {
-                AddResolvedOverlays(advancedMod.Overlays, sidecarRoot, modName, collectionIdString, plugin,
-                    "(unconditional)", advancedMod.ColorTableRows, coverageMaskPaths);
+                AddResolvedOverlays(advancedMod.Overlays, sidecarRoot, modDirectory, modName, null, "(unconditional)",
+                    collectionIdString, plugin, advancedMod.ColorTableRows, coverageMaskPaths);
+
+                // Flat Overlays win over OptionGroups, as Proteus does.
+                return;
             }
 
             if (advancedMod.OptionGroups == null)
@@ -493,8 +511,9 @@ namespace PenumbraAndGlamourerHelpers
                     if (isSelected && option.Overlays != null)
                     {
                         var colorRows = option.ColorTableRows ?? advancedMod.ColorTableRows;
-                        AddResolvedOverlays(option.Overlays, sidecarRoot, modName, collectionIdString, plugin,
-                            option.Name, colorRows, coverageMaskPaths);
+                        AddResolvedOverlays(option.Overlays, sidecarRoot, modDirectory, modName,
+                            group.PenumbraGroupName, option.Name,
+                            collectionIdString, plugin, colorRows, coverageMaskPaths);
                     }
                 }
             }
@@ -668,7 +687,8 @@ namespace PenumbraAndGlamourerHelpers
         }
 
         private static void AddResolvedOverlays(IEnumerable<AdvancedOverlay> overlays, string sidecarRoot,
-            string modName, string collectionIdString, DragAndDropTexturing.Plugin plugin, string contextLabel,
+            string modDirectory, string modName, string groupName, string optionLabel,
+            string collectionIdString, DragAndDropTexturing.Plugin plugin,
             List<AdvancedColorTableRow> colorTableRows, List<string> coverageMaskPaths)
         {
             foreach (var overlay in overlays)
@@ -677,27 +697,25 @@ namespace PenumbraAndGlamourerHelpers
                 if (resolved == null)
                     continue;
 
+                resolved.ModDirectory = modDirectory;
+                resolved.OptionGroupName = groupName;
+                resolved.OptionLabel = optionLabel;
+
                 if (resolved.RequiresShaderPath)
                 {
                     plugin?.PluginLog?.Information(
-                        $"[Drag And Drop Debug]   -> Skipping shader-only overlay ({contextLabel}) from '{modName}'");
+                        $"[Drag And Drop Debug]   -> Skipping shader-only overlay ({optionLabel}) from '{modName}'");
                     continue;
                 }
 
                 plugin?.PluginLog?.Information(
-                    $"[Drag And Drop Debug]   -> Overlay ({contextLabel}): diff={resolved.DiffusePath != null}, norm={resolved.NormalPath != null}, mask={resolved.MaskPath != null}, index={resolved.IndexPath != null}, colorRows={resolved.ColorTableRows?.Count ?? 0}, masks={resolved.CoverageMaskPaths?.Count ?? 0}");
+                    $"[Drag And Drop Debug]   -> Overlay ({optionLabel}): diff={resolved.DiffusePath != null}, norm={resolved.NormalPath != null}, mask={resolved.MaskPath != null}, index={resolved.IndexPath != null}, colorRows={resolved.ColorTableRows?.Count ?? 0}, masks={resolved.CoverageMaskPaths?.Count ?? 0}");
 
                 if (!AdvancedOverlayParser.ActiveOverlays.ContainsKey(collectionIdString))
                     AdvancedOverlayParser.ActiveOverlays[collectionIdString] = new List<ResolvedAdvancedOverlay>();
 
                 AdvancedOverlayParser.ActiveOverlays[collectionIdString].Add(resolved);
             }
-        }
-
-        private static void AddResolvedOverlays(IEnumerable<AdvancedOverlay> overlays, string sidecarRoot,
-            string modName, string collectionIdString, DragAndDropTexturing.Plugin plugin, string contextLabel)
-        {
-            AddResolvedOverlays(overlays, sidecarRoot, modName, collectionIdString, plugin, contextLabel, null, null);
         }
 
         public static void PopulateOmniOverrides(Guid collectionId, int gender, int race, DragAndDropTexturing.Plugin plugin)
@@ -713,6 +731,7 @@ namespace PenumbraAndGlamourerHelpers
             FFXIVLooseTextureCompiler.Export.BackupTexturePaths.RelalaOverride = null;
 
             AdvancedOverlayParser.ActiveOverlays.Clear();
+            AdvancedOverlayParser.ModPresets.Clear();
 
             try
             {
@@ -779,7 +798,7 @@ namespace PenumbraAndGlamourerHelpers
 
                     // Scan for Proteus / advanced overlay sidecars
                     string modRoot = Path.Combine(modDirectoryPath, mod.Dir);
-                    CollectAdvancedOverlaysFromMod(modRoot, mod.Name, mod.Settings, collectionIdString, plugin);
+                    CollectAdvancedOverlaysFromMod(modRoot, mod.Dir, mod.Name, mod.Settings, collectionIdString, plugin);
 
                     if (BackupTexturePaths.OverrideMode)
                     {
